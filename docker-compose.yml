@@ -1,0 +1,42 @@
+services:
+  l1-fep-network:
+    container_name: l1-fep-network
+    image: arr551/geth-fep-contracts:v12.2.0-geth1.16.7
+    ports:
+      - 8545:8545
+  
+  agglayer-prover:
+    container_name: agglayer-prover
+    image: ghcr.io/agglayer/agglayer:0.4.4
+    ports:
+      - 4445:4445
+      - 9093:9093
+    volumes:
+      - ./config/agglayer-prover-config.toml:/etc/agglayer/agglayer-prover-config.toml
+    command: 
+      - "/bin/sh"
+      - "-c"
+      - "/usr/local/bin/agglayer prover --cfg /etc/agglayer/agglayer-prover-config.toml"
+
+  agglayer:
+    container_name: agglayer
+    image: ghcr.io/agglayer/agglayer:0.4.4
+    ports:
+      - 4443:4443
+      - 4444:4444
+      - 4446:4446
+      - 9092:9092
+    volumes:
+      - ./config/agglayer-config.toml:/etc/agglayer/agglayer-config.toml
+    command: 
+      - "/bin/sh"
+      - "-c"
+      - "/usr/local/bin/agglayer run --cfg /etc/agglayer/agglayer-config.toml"
+    depends_on:
+      - l1-fep-network
+      - agglayer-prover
+
+  # agglayer:
+  #   container_name: agglayer
+  #   image: europe-west2-docker.pkg.dev/prj-polygonlabs-devtools-dev/public/op-deployer:v0.5.1-cdk
+
