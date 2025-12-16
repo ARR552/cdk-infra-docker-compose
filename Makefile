@@ -28,10 +28,29 @@ run-agglayer-prover: ## Runs the agglayer prover
 stop: ## Stops all services
 	$(STOP)
 
+.PHONY: fund-accounts 
+fund-accounts:
+	set -euo pipefail
+	mkdir -p /tmp/fund-scripts
+	cd /tmp/fund-scripts
+	curl -O https://raw.githubusercontent.com/agglayer/optimism-package/refs/heads/overlay/main/static_files/scripts/fund.sh
+	chmod +x fund.sh
+	export DEPLOYER_PRIVATE_KEY="0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
+	export FUND_PRIVATE_KEY="0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
+	export FUND_VALUE="10ether"
+	export L1_RPC_URL="http://localhost:8545"
+	# Fix hardcoded paths in the script
+	sed -i 's|/network-data|.|g' fund.sh
+	sed -i 's|--priority-gas-price 1gwei|--gas-price 1gwei|g' fund.sh
+	./fund.sh 2151908
+	jq . ./wallets.json
+
 .PHONY: op-deployer
 op-deployer:
 	set -euo pipefail
 	$(RUN_L1_FEP_NETWORK)
+	sleep 3
+	$(MAKE) fund-accounts
 	# Clean up
 	docker rm -f op-deployer >/dev/null 2>&1 || true
 	# Create tmp working dir
@@ -88,8 +107,9 @@ op-deployer:
 	deterministic_deployer=$$(cast receipt $${tx_hash} --json | jq -r .contractAddress)
 	echo "deterministic deployer: $${deterministic_deployer}"
 
-	DEPLOYER_LOG_LEVEL=debug ./op-deployer apply --l1-rpc-url http://localhost:8545 --private-key 0xbcdf20249abf0ed6d944c0288fad489e33f66b3960d9e6229c1cd214ed3bbe31 --workdir ./
+	echo "{}" > predeployed_allocs.json
+	./op-deployer apply --l1-rpc-url http://localhost:8545 --private-key 0xbcdf20249abf0ed6d944c0288fad489e33f66b3960d9e6229c1cd214ed3bbe31 --workdir ./ --predeployed-file ./predeployed_allocs.json
 	# Generate genesis.json
-	#./op-deployer inspect genesis 1337 --workdir ./ --outfile ./genesis-2151908.json
+	./op-deployer inspect genesis 2151908 --workdir ./ > ./genesis-2151908.json
 	# Generate rollup.json
-	#./op-deployer inspect rollup 1337 --workdir ./ --outfile ./rollup-2151908.json
+	./op-deployer inspect rollup 2151908 --workdir ./ > ./rollup-2151908.json

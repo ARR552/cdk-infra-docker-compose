@@ -1,7 +1,7 @@
 services:
   l1-fep-network:
     container_name: l1-fep-network
-    image: arr551/geth-fep-contracts:v12.2.0-geth1.16.7
+    image: arr551/anvil-fep-contracts:v12.2.0
     ports:
       - 8545:8545
   
