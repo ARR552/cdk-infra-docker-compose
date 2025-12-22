@@ -2,19 +2,71 @@ DOCKER_COMPOSE := docker compose -f docker-compose.yml
 
 DOCKER_COMPOSE_L1_FEP_NETWORK := l1-fep-network
 DOCKER_COMPOSE_AGGLAYER_PROVER := agglayer-prover
+DOCKER_COMPOSE_OP_GETH_INIT := op-geth-init
+DOCKER_COMPOSE_OP_GETH := op-geth
+DOCKER_COMPOSE_OP_NODE := op-node
+DOCKER_COMPOSE_OP_SUCCINCT_PROPOSER := op-succinct-proposer
+DOCKER_COMPOSE_POSTGRESQL := postgresql
+DOCKER_COMPOSE_AGGKIT_PROVER_VKEY_SELECTOR := aggkit-prover-vkey-selector
+DOCKER_COMPOSE_AGGKIT_PROVER_VKEY := aggkit-prover-vkey
 
 RUN_L1_FEP_NETWORK := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_L1_FEP_NETWORK)
 RUN_AGGLAYER_PROVER := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_AGGLAYER_PROVER)
+RUN_OP_GETH_INIT := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_OP_GETH_INIT)
+RUN_OP_GETH := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_OP_GETH)
+RUN_OP_NODE := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_OP_NODE)
+RUN_OP_SUCCINCT_PROPOSER := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_OP_SUCCINCT_PROPOSER)
+RUN_POSTGRESQL := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_POSTGRESQL)
+RUN_AGGKIT_PROVER_VKEY_SELECTOR := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_AGGKIT_PROVER_VKEY_SELECTOR)
+RUN_AGGKIT_PROVER_VKEY := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_AGGKIT_PROVER_VKEY)
 
 STOP := $(DOCKER_COMPOSE) down --remove-orphans
+STOP_OP_SUCCINCT_PROPOSER := $(DOCKER_COMPOSE) down $(DOCKER_COMPOSE_OP_SUCCINCT_PROPOSER) && $(DOCKER_COMPOSE) rm -f $(DOCKER_COMPOSE_OP_SUCCINCT_PROPOSER)
+STOP_POSTGRESQL := $(DOCKER_COMPOSE) down $(DOCKER_COMPOSE_POSTGRESQL) && $(DOCKER_COMPOSE) rm -f $(DOCKER_COMPOSE_POSTGRESQL)
 
-.ONESHELL:
 SHELL := /bin/bash
+.ONESHELL:
+.SHELLFLAGS := -euo pipefail -c
 
 .PHONY: run-fep
 run-fep: ## runs all services
 	$(RUN_L1_FEP_NETWORK)
 	$(RUN_AGGLAYER_PROVER)
+	$(MAKE) op-deployer
+	$(RUN_OP_GETH_INIT)
+	sleep 2
+	$(RUN_OP_GETH)
+	$(RUN_OP_NODE)
+	sleep 25
+	$(RUN_POSTGRESQL)
+	sleep 5
+	VERIFIER_ADDRESS=$$(docker exec -ti l1-fep-network cat /config/deploy_output.json | jq -r .aggLayerGatewayAddress)
+	L2OO_ADDRESS=$$(docker exec -ti l1-fep-network cat /config/create_rollup_output.json | jq -r .rollupAddress)
+	echo "VERIFIER_ADDRESS: $$VERIFIER_ADDRESS"
+	echo "L2OO_ADDRESS: $$L2OO_ADDRESS"
+# 	(RUN_AGGKIT_PROVER_VKEY_SELECTOR)
+# 	(RUN_AGGKIT_PROVER_VKEY)
+	curl -s -X POST -H "Content-Type: application/json" -d '{"jsonrpc":"2.0","method":"optimism_rollupConfig","params":[],"id":1}' http://localhost:8547 | jq '.result' > /tmp/op-data/op-succinct-proposer/configs/L2/2151908.json
+	VERIFIER_ADDRESS=$$VERIFIER_ADDRESS L2OO_ADDRESS=$$L2OO_ADDRESS $(RUN_OP_SUCCINCT_PROPOSER) #This time it fails because of the Rollup Config Hash but it normalize the file /tmp/op-data/op-succinct-proposer/configs/L2/2151908.json
+	sleep 10
+	ROLLUP_CONFIG_HASH=0x$$(sha256sum /tmp/op-data/op-succinct-proposer/configs/L2/2151908.json | awk '{print $$1}')
+	echo "ROLLUP_CONFIG_HASH: $$ROLLUP_CONFIG_HASH"
+	$(STOP_OP_SUCCINCT_PROPOSER)
+	$(STOP_POSTGRESQL)
+	$(RUN_POSTGRESQL)
+#	Fix the rollup config hash in the l1-fep-network
+	init_rollup_config_hash=$$(cast rpc --rpc-url http://localhost:8545 eth_getStorageAt $$(docker exec -ti l1-fep-network cat /config/create_rollup_output.json | jq -r .rollupAddress) "0xc6915fec25626e33a89ab02e326f2680fcbfd756b7692722484cab2a30840baf" latest)
+	cast rpc --rpc-url http://localhost:8545 anvil_setStorageAt $$(docker exec -ti l1-fep-network cat /config/create_rollup_output.json | jq -r .rollupAddress)  "0xc6915fec25626e33a89ab02e326f2680fcbfd756b7692722484cab2a30840baf" $$ROLLUP_CONFIG_HASH
+	final_rollup_config_hash=$$(cast rpc --rpc-url http://localhost:8545 eth_getStorageAt $$(docker exec -ti l1-fep-network cat /config/create_rollup_output.json | jq -r .rollupAddress) "0xc6915fec25626e33a89ab02e326f2680fcbfd756b7692722484cab2a30840baf" latest)
+	echo "Final rollup config hash: $$final_rollup_config_hash"
+	if [ "$$init_rollup_config_hash" == "$$final_rollup_config_hash" ]; then
+		echo "ERROR: Rollup config hash was not updated"; \
+		exit 1; \
+	fi
+	echo "Rollup config hash successfully updated"
+#	Rerun the proposer with the correct rollup config hash
+	VERIFIER_ADDRESS=$$VERIFIER_ADDRESS L2OO_ADDRESS=$$L2OO_ADDRESS $(RUN_OP_SUCCINCT_PROPOSER)
+
 
 .PHONY: run-fep-network
 run-fep-network: ## Runs the l1 fep network
@@ -27,6 +79,7 @@ run-agglayer-prover: ## Runs the agglayer prover
 .PHONY: stop
 stop: ## Stops all services
 	$(STOP)
+	docker rm -f op-geth-init 2>/dev/null || true
 
 .PHONY: fund-accounts 
 fund-accounts:
@@ -113,3 +166,44 @@ op-deployer:
 	./op-deployer inspect genesis 2151908 --workdir ./ > ./genesis-2151908.json
 	# Generate rollup.json
 	./op-deployer inspect rollup 2151908 --workdir ./ > ./rollup-2151908.json
+	sudo rm -rf /tmp/op-data
+	mkdir -p /tmp/op-data
+	cat > /tmp/op-data/l1-chain-config.json <<'JSON'
+	{
+		"config": {
+			"chainId": 1337,
+
+			"homesteadBlock": 0,
+			"eip150Block": 0,
+			"eip155Block": 0,
+			"eip158Block": 0,
+			"byzantiumBlock": 0,
+			"constantinopleBlock": 0,
+			"petersburgBlock": 0,
+			"istanbulBlock": 0,
+			"muirGlacierBlock": 0,
+			"berlinBlock": 0,
+			"londonBlock": 0,
+
+			"terminalTotalDifficulty": 0,
+			"depositContractAddress": "0x0000000000000000000000000000000000000000",
+
+			"shanghaiTime": 0,
+			"cancunTime": 0,
+			"pragueTime": 0,
+
+			"blobSchedule": {
+			"cancun": { "target": 3, "max": 6, "baseFeeUpdateFraction": 3338477 },
+			"prague": { "target": 6, "max": 9, "baseFeeUpdateFraction": 5007716 }
+			}
+		}
+	}
+	JSON
+	cp ./genesis-2151908.json /tmp/op-data/genesis.json
+	cp ./rollup-2151908.json /tmp/op-data/rollup.json
+	mkdir -p /tmp/op-data/op-succinct-proposer/configs/L1
+	mkdir -p /tmp/op-data/op-succinct-proposer/configs/L2
+	cp /tmp/op-data/l1-chain-config.json /tmp/op-data/op-succinct-proposer/configs/L1/1337.json
+# 	cp ./rollup-2151908.json /tmp/op-data/op-succinct-proposer/configs/L2/2151908.json
+# 	sha256sum /tmp/op-data/op-succinct-proposer/configs/L2/2151908.json | awk '{print $1}'
+

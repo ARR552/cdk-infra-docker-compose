@@ -36,7 +36,173 @@ services:
       - l1-fep-network
       - agglayer-prover
 
-  # agglayer:
-  #   container_name: agglayer
-  #   image: europe-west2-docker.pkg.dev/prj-polygonlabs-devtools-dev/public/op-deployer:v0.5.1-cdk
+  op-geth-init:
+    container_name: op-geth-init
+    image: us-docker.pkg.dev/oplabs-tools-artifacts/images/op-geth:v1.101603.5
+    working_dir: /workspace
+    volumes:
+      - /tmp/op-data:/workspace
+    command: ["init","--datadir=./op-geth-data","--state.scheme=hash","./genesis.json"]
+    profiles: ["init"]
 
+  op-geth:
+    container_name: op-geth
+    image: us-docker.pkg.dev/oplabs-tools-artifacts/images/op-geth:v1.101603.5
+    working_dir: /workspace
+    volumes:
+      - /tmp/op-data:/workspace
+    ports:
+      - "9545:9545"  # HTTP
+      - "9546:9546"  # WS
+      - "9551:9551"  # AuthRPC (Engine API)
+    command:
+      - "--datadir=/workspace/op-geth-data"
+      - "--http"
+      - "--http.addr=0.0.0.0"
+      - "--http.port=9545"
+      - "--ws"
+      - "--ws.addr=0.0.0.0"
+      - "--ws.port=9546"
+      - "--authrpc.addr=0.0.0.0"
+      - "--authrpc.port=9551"
+      - "--authrpc.jwtsecret=/workspace/jwt.txt"
+      - "--authrpc.vhosts=*"
+      - "--syncmode=full"
+      - "--gcmode=archive"
+      - "--rollup.disabletxpoolgossip=true"
+      - "--http.vhosts=*"
+      - "--http.corsdomain=*"
+      - "--http.api=eth,net,web3,debug,txpool,admin"
+      - "--ws.origins=*"
+      - "--ws.api=eth,net,web3,debug,txpool,admin"
+
+  op-node:
+    container_name: op-node
+    image: us-docker.pkg.dev/oplabs-tools-artifacts/images/op-node:v1.16.3
+    depends_on:
+      - op-geth
+    working_dir: /workspace
+    volumes:
+      - /tmp/op-data:/workspace
+    ports:
+      - "8547:8547"  # op-node RPC
+    command:
+      - "op-node"
+      - "--l1=http://l1-fep-network:8545"
+      - "--l1.beacon=http://l1-fep-network:8545"
+      - "--l1.beacon.ignore=true"
+      - "--l2=http://op-geth:9551"
+      - "--l2.jwt-secret=./jwt.txt"
+      - "--rollup.config=./rollup.json"
+      - "--rollup.l1-chain-config=./l1-chain-config.json"
+      - "--sequencer.enabled=true"
+      - "--sequencer.stopped=false"
+      - "--sequencer.l1-confs=4"
+      - "--p2p.sequencer.key=0x183c492d0ba156041a7f31a1b188958a7a22eebadca741a7fe64436092dc3181"
+      - "--p2p.disable"
+      - "--rpc.addr=0.0.0.0"
+      - "--rpc.port=8547"
+      - "--rpc.enable-admin"
+
+  op-succinct-proposer:
+    container_name: op-succinct-proposer
+    image: ghcr.io/agglayer/op-succinct/op-succinct-agglayer:v3.4.0-rc.1-agglayer
+    depends_on:
+      - op-node
+      - postgresql
+    working_dir: /workspace
+    environment:
+      - DATABASE_URL=postgres://op_succinct_user:op_succinct_password@postgresql:5432/op_succinct_db
+      - AGG_PROOF_MODE=compressed
+      - OP_SUCCINCT_MOCK=true
+      - L1_RPC=http://l1-fep-network:8545
+      - L2OO_ADDRESS=${L2OO_ADDRESS:-}
+      - METRICS_PORT=8080
+      - L2_NODE_RPC=http://op-node:8547
+      - NETWORK_PRIVATE_KEY=bcdf20249abf0ed6d944c0288fad489e33f66b3960d9e6229c1cd214ed3bbe31
+      - PRIVATE_KEY=0xc797616a567ffd3f7d80f110f4c19900e55258ac2aa96d96ded790e0bd727458
+      - AGGLAYER=true
+      - L2_RPC=http://op-geth:9545
+      - LOG_FORMAT=pretty
+      - PROVER_ADDRESS=0x5b06837A43bdC3dD9F114558DAf4B26ed49842Ed
+      - ETHERSCAN_API_KEY=""
+      - MAX_CONCURRENT_WITNESS_GEN=1
+      - GRPC_ADDRESS=0.0.0.0:50051
+      - MAX_CONCURRENT_PROOF_REQUESTS=1
+      - RANGE_PROOF_INTERVAL=60
+      - VERIFIER_ADDRESS=${VERIFIER_ADDRESS:-}
+      - RUST_LOG=info
+      - L1_BEACON_RPC=http://l1-fep-network:8545
+    volumes:
+      - /tmp/op-data/op-succinct-proposer:/workspace
+    ports:
+      - "50051:50051"
+    command:
+      - "validity-proposer"
+
+  postgresql:
+    container_name: postgresql
+    image: postgres
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+        reservations:
+          memory: 1G
+    ports:
+      - 5432:5432
+    volumes:
+      - ./config/postgres-init.sql:/docker-entrypoint-initdb.d/init.sql
+    environment:
+      - POSTGRES_USER=master_user
+      - POSTGRES_PASSWORD=master_password
+      - POSTGRES_DB=master
+    command: ["postgres", "-N", "500"]
+
+  aggkit-prover:
+    container_name: aggkit-prover
+    image: ghcr.io/agglayer/aggkit-prover:1.9.0
+    depends_on:
+      - op-succinct-proposer
+      - op-node
+      - op-geth
+      - l1-fep-network
+    working_dir: /workspace
+    volumes:
+      - ./config/aggkit-prover.toml:/workspace/aggkit-prover-config.toml
+    ports:
+      - "9093:9093"
+      - "4446:4446"
+    command:
+      - "aggkit-prover"
+      - "run"
+      - "--config-path"
+      - "./aggkit-prover-config.toml"
+
+  aggkit-prover-vkey-selector:
+    container_name: aggkit-prover-vkey-selector
+    image: ghcr.io/agglayer/aggkit-prover:1.9.0
+    command: ["aggkit-prover", "vkey-selector"]
+
+
+  aggkit-prover-vkey:
+    container_name: aggkit-prover-vkey
+    image: ghcr.io/agglayer/aggkit-prover:1.9.0
+    command: ["aggkit-prover", "vkey"]
+
+  agglayer-vkey:
+    container_name: agglayer-vkey
+    image: ghcr.io/agglayer/agglayer:0.4.4
+    command: 
+      - "/bin/sh"
+      - "-c"
+      - "agglayer vkey"
+  
+  agglayer-vkey-selector:
+    container_name: agglayer-vkey-selector
+    image: ghcr.io/agglayer/agglayer:0.4.4
+    command: 
+      - "/bin/sh"
+      - "-c"
+      - "agglayer vkey-selector"
+  
