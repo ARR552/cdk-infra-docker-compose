@@ -9,6 +9,7 @@ DOCKER_COMPOSE_OP_SUCCINCT_PROPOSER := op-succinct-proposer
 DOCKER_COMPOSE_POSTGRESQL := postgresql
 DOCKER_COMPOSE_AGGKIT_PROVER_VKEY_SELECTOR := aggkit-prover-vkey-selector
 DOCKER_COMPOSE_AGGKIT_PROVER_VKEY := aggkit-prover-vkey
+DOCKER_COMPOSE_AGGKIT_PROVER := aggkit-prover
 
 RUN_L1_FEP_NETWORK := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_L1_FEP_NETWORK)
 RUN_AGGLAYER_PROVER := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_AGGLAYER_PROVER)
@@ -19,6 +20,7 @@ RUN_OP_SUCCINCT_PROPOSER := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_OP_SUCCINCT
 RUN_POSTGRESQL := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_POSTGRESQL)
 RUN_AGGKIT_PROVER_VKEY_SELECTOR := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_AGGKIT_PROVER_VKEY_SELECTOR)
 RUN_AGGKIT_PROVER_VKEY := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_AGGKIT_PROVER_VKEY)
+RUN_AGGKIT_PROVER := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_AGGKIT_PROVER)
 
 STOP := $(DOCKER_COMPOSE) down --remove-orphans
 STOP_OP_SUCCINCT_PROPOSER := $(DOCKER_COMPOSE) down $(DOCKER_COMPOSE_OP_SUCCINCT_PROPOSER) && $(DOCKER_COMPOSE) rm -f $(DOCKER_COMPOSE_OP_SUCCINCT_PROPOSER)
@@ -40,8 +42,8 @@ run-fep: ## runs all services
 	sleep 25
 	$(RUN_POSTGRESQL)
 	sleep 5
-	VERIFIER_ADDRESS=$$(docker exec -ti l1-fep-network cat /config/deploy_output.json | jq -r .aggLayerGatewayAddress)
-	L2OO_ADDRESS=$$(docker exec -ti l1-fep-network cat /config/create_rollup_output.json | jq -r .rollupAddress)
+	export VERIFIER_ADDRESS=$$(docker exec -ti l1-fep-network cat /config/deploy_output.json | jq -r .aggLayerGatewayAddress)
+	export L2OO_ADDRESS=$$(docker exec -ti l1-fep-network cat /config/create_rollup_output.json | jq -r .rollupAddress)
 	echo "VERIFIER_ADDRESS: $$VERIFIER_ADDRESS"
 	echo "L2OO_ADDRESS: $$L2OO_ADDRESS"
 # 	(RUN_AGGKIT_PROVER_VKEY_SELECTOR)
@@ -66,6 +68,10 @@ run-fep: ## runs all services
 	echo "Rollup config hash successfully updated"
 #	Rerun the proposer with the correct rollup config hash
 	VERIFIER_ADDRESS=$$VERIFIER_ADDRESS L2OO_ADDRESS=$$L2OO_ADDRESS $(RUN_OP_SUCCINCT_PROPOSER)
+	$(MAKE) deploy-l2-sovereign-smc
+	L2_GER_PROXY_ADDR=$$(cat /tmp/op-data/l2_deploy_output.json | jq -r .ger_proxy_addr)
+	sed -i -e 's|^polygon-rollup-manager = "0x[0-9a-fA-F]\{40\}"|polygon-rollup-manager = "'"$$(docker exec -ti l1-fep-network cat /config/deploy_output.json | jq -r .polygonRollupManagerAddress)"'"|' -e 's|^global-exit-root-manager-v2-sovereign-chain = "0x[0-9a-fA-F]\{40\}"|global-exit-root-manager-v2-sovereign-chain = "'"$$L2_GER_PROXY_ADDR"'"|' ./config/aggkit-prover.toml
+	$(RUN_AGGKIT_PROVER)
 
 
 .PHONY: run-fep-network
@@ -121,7 +127,7 @@ op-deployer:
 	# Create intent file
 	cat > /tmp/op-deployer-output/intent.toml << 'EOF'
 	configType = "custom"
-	fundDevAccounts = false
+	fundDevAccounts = true
 	l1ChainID = 1337
 	l1ContractsLocator = "embedded"
 	l2ContractsLocator = "embedded"
@@ -159,8 +165,16 @@ op-deployer:
 	tx_hash=$$(cast rpc --rpc-url http://localhost:8545 eth_sendRawTransaction 0xf8a58085174876e800830186a08080b853604580600e600039806000f350fe7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe03601600081602082378035828234f58015156039578182fd5b8082525050506014600cf31ba02222222222222222222222222222222222222222222222222222222222222222a02222222222222222222222222222222222222222222222222222222222222222 | jq -r '.')
 	deterministic_deployer=$$(cast receipt $${tx_hash} --json | jq -r .contractAddress)
 	echo "deterministic deployer: $${deterministic_deployer}"
-
-	echo "{}" > predeployed_allocs.json
+	cat > predeployed_allocs.json <<'EOF'
+	{
+		"0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266": {
+			"balance": "0x3635C9ADC5DEA00000"
+		},
+		"0xc653eCD4AC5153a3700Fb13442Bcf00A691cca16": {
+			"balance": "0x3635C9ADC5DEA00000"
+		}
+	}
+	EOF
 	./op-deployer apply --l1-rpc-url http://localhost:8545 --private-key 0xbcdf20249abf0ed6d944c0288fad489e33f66b3960d9e6229c1cd214ed3bbe31 --workdir ./ --predeployed-file ./predeployed_allocs.json
 	# Generate genesis.json
 	./op-deployer inspect genesis 2151908 --workdir ./ > ./genesis-2151908.json
@@ -206,4 +220,52 @@ op-deployer:
 	cp /tmp/op-data/l1-chain-config.json /tmp/op-data/op-succinct-proposer/configs/L1/1337.json
 # 	cp ./rollup-2151908.json /tmp/op-data/op-succinct-proposer/configs/L2/2151908.json
 # 	sha256sum /tmp/op-data/op-succinct-proposer/configs/L2/2151908.json | awk '{print $1}'
+
+.PHONY: deploy-l2-sovereign-smc
+deploy-l2-sovereign-smc:
+# This is the default prefunded account for the OP Network
+	private_key=$$(cast wallet private-key --mnemonic 'test test test test test test test test test test test junk')
+	sovereign_admin_addr="0xc653eCD4AC5153a3700Fb13442Bcf00A691cca16"
+	sovereign_admin_private_key="0xa574853f4757bfdcbb59b03635324463750b27e16df897f3d00dc6bef2997ae0"
+	aggoracle_addr="0x0b68058E5b2592b1f472AdFe106305295A332A7C"
+	echo "Building contracts with forge build"
+	rm -rf /tmp/contracts
+	docker cp l1-fep-network:/contracts /tmp
+	pushd /tmp/contracts
+	forge build --via-ir --optimizer-runs 10 --evm-version shanghai /tmp/contracts/contracts/sovereignChains/AgglayerBridgeL2.sol
+	forge build --via-ir --optimizer-runs 999999 --evm-version shanghai /tmp/contracts/contracts/sovereignChains/AgglayerGERL2.sol
+	bridge_impl_nonce=$$(cast nonce --rpc-url "http://localhost:9545" $$sovereign_admin_addr)
+	bridge_impl_addr=$$(cast compute-address --nonce "$$bridge_impl_nonce" $$sovereign_admin_addr | sed 's/.*: //')
+	ger_impl_addr=$$(cast compute-address --nonce $$((bridge_impl_nonce + 1)) $$sovereign_admin_addr | sed 's/.*: //')
+	ger_proxy_addr=$$(cast compute-address --nonce $$((bridge_impl_nonce + 2)) $$sovereign_admin_addr | sed 's/.*: //')
+	bridge_proxy_addr=$$(cast compute-address --nonce $$((bridge_impl_nonce + 3)) $$sovereign_admin_addr | sed 's/.*: //')
+	cat > /tmp/op-data/l2_deploy_output.json <<JSON
+	{
+		"bridge_impl_addr": "$$bridge_impl_addr",
+		"bridge_proxy_addr": "$$bridge_proxy_addr",
+		"ger_impl_addr": "$$ger_impl_addr",
+		"ger_proxy_addr": "$$ger_proxy_addr"
+	}
+	JSON
+# This is one way to prefund the bridge. It can also be done with a deposit to some unclaimable network. This step is important and needs to be discussed
+	cast send --legacy --value "100ether" --rpc-url "http://localhost:9545" --private-key "$$private_key" "$$bridge_proxy_addr"
+	forge create --via-ir --optimizer-runs 10 --legacy --broadcast --rpc-url "http://localhost:9545" --private-key $$sovereign_admin_private_key AgglayerBridgeL2
+	forge create --via-ir --optimizer-runs 999999 --legacy --broadcast --rpc-url "http://localhost:9545" --private-key $$sovereign_admin_private_key AgglayerGERL2 --constructor-args "$$bridge_proxy_addr"
+	calldata=$$(cast calldata 'initialize(address _globalExitRootUpdater, address _globalExitRootRemover)' $$aggoracle_addr $$sovereign_admin_addr)
+	forge create --via-ir --legacy --broadcast --rpc-url "http://localhost:9545" --private-key $$sovereign_admin_private_key TransparentUpgradeableProxy --constructor-args "$$ger_impl_addr" $$sovereign_admin_addr "$$calldata"
+	initNetworkID="2151908"
+	initGasTokenAddress="0x0000000000000000000000000000000000000000"
+	initGasTokenNetwork="0"
+	initGlobalExitRootManager=$$ger_proxy_addr
+	initPolygonRollupManager=$$(docker exec -ti l1-fep-network cat /config/deploy_output.json | jq -r .polygonRollupManagerAddress)
+	initGasTokenMetadata=0x
+	initBridgeManager=$$sovereign_admin_addr
+	initSovereignWETHAddress="0x0000000000000000000000000000000000000000"
+	initSovereignWETHAddressIsNotMintable="false"
+	initEmergencyBridgePauser="0xc653eCD4AC5153a3700Fb13442Bcf00A691cca16"
+	initEmergencyBridgeUnpauser="0xc653eCD4AC5153a3700Fb13442Bcf00A691cca16"
+	initProxiedTokensManager="0xc653eCD4AC5153a3700Fb13442Bcf00A691cca16"
+	calldata=$$(cast calldata 'function initialize(uint32 _networkID, address _gasTokenAddress, uint32 _gasTokenNetwork, address _globalExitRootManager, address _polygonRollupManager, bytes _gasTokenMetadata, address _bridgeManager, address _sovereignWETHAddress, bool _sovereignWETHAddressIsNotMintable, address _emergencyBridgePauser, address _emergencyBridgeUnpauser, address _proxiedTokensManager)' $$initNetworkID "$$initGasTokenAddress" $$initGasTokenNetwork "$$initGlobalExitRootManager" "$$initPolygonRollupManager" $$initGasTokenMetadata $$initBridgeManager "$$initSovereignWETHAddress" $$initSovereignWETHAddressIsNotMintable "$$initEmergencyBridgePauser" "$$initEmergencyBridgeUnpauser" "$$initProxiedTokensManager")
+	forge create --via-ir --legacy --broadcast --rpc-url "http://localhost:9545" --private-key $$sovereign_admin_private_key TransparentUpgradeableProxy --constructor-args "$$bridge_impl_addr" $$sovereign_admin_addr "$$calldata"
+	popd
 

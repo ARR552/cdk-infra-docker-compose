@@ -170,8 +170,9 @@ services:
     working_dir: /workspace
     volumes:
       - ./config/aggkit-prover.toml:/workspace/aggkit-prover-config.toml
+      - ./config/aggkit-evm-sketch-genesis.json:/etc/aggkit/evm-sketch-genesis.json
     ports:
-      - "9093:9093"
+      - "9094:9094"
       - "4446:4446"
     command:
       - "aggkit-prover"

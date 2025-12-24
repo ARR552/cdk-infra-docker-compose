@@ -1,0 +1,42 @@
+grpc-endpoint = "0.0.0.0:4446"
+
+[log]
+level = "info"
+outputs = []
+format = "pretty"
+
+[telemetry]
+prometheus-addr = "0.0.0.0:9094"
+
+[shutdown]
+runtime-timeout = "5s"
+
+[aggchain-proof-service.aggchain-proof-builder]
+network-id = 1
+
+proving-timeout = "1h"
+
+
+[aggchain-proof-service.aggchain-proof-builder.primary-prover.mock-prover]
+proving-timeout = "1h"
+
+[aggchain-proof-service.aggchain-proof-builder.contracts]
+l1-rpc-endpoint = "http://l1-fep-network:8545"
+l2-execution-layer-rpc-endpoint = "http://op-geth:9545"
+l2-consensus-layer-rpc-endpoint = "http://op-node:8547"
+polygon-rollup-manager = "0x1613beB3B2C4f22Ee086B2b38C1476A3cE7f78E8"
+global-exit-root-manager-v2-sovereign-chain = "0x89d69ad6B20962588a86f6DE1D54d1c142cF3938"
+evm-sketch-genesis = "/etc/aggkit/evm-sketch-genesis.json" # TODO: The order of deployment is important for this json file to exist at the time of populating this config file.
+
+[aggchain-proof-service.proposer-service]
+l1-rpc-endpoint = "http://l1-fep-network:8545"
+mock = true
+
+[aggchain-proof-service.proposer-service.client]
+proposer-endpoint = "http://op-succinct-proposer:50051"
+sp1-cluster-endpoint = "https://rpc.production.succinct.xyz"
+request-timeout = 600
+proving-timeout = 3600
+
+[primary-prover.mock-prover]
+proving-timeout = "1h"
