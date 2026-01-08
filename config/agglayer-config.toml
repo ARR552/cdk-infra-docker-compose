@@ -52,8 +52,8 @@ private-keys = [
 chain-id = 1337
 node-url = "http://l1-fep-network:8545"
 ws-node-url = "ws://l1-fep-network:8545"
-rollup-manager-contract = "0x0B306BF915C4d645ff596e518fAf3F9669b97016"
-polygon-zkevm-global-exit-root-v2-contract = "0x610178dA211FEF7D417bC0e6FeD39F05609AD788"
+rollup-manager-contract = "0x1613beB3B2C4f22Ee086B2b38C1476A3cE7f78E8"
+polygon-zkevm-global-exit-root-v2-contract = "0xE6E340D132b5f46d1e472DebcD681B2aBc16e57E"
 rpc-timeout = 45
 
 [l2]
@@ -74,7 +74,7 @@ send-tx = "unlimited"
 
 [epoch.block-clock]
 epoch-duration = 15
-genesis-block = 38
+genesis-block = 0
 
 [shutdown]
 runtime-timeout = 5

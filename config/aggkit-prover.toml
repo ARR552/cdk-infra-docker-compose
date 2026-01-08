@@ -1,4 +1,4 @@
-grpc-endpoint = "0.0.0.0:4446"
+grpc-endpoint = "0.0.0.0:4447"
 
 [log]
 level = "info"

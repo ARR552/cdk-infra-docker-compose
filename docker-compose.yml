@@ -1,7 +1,7 @@
 services:
   l1-fep-network:
     container_name: l1-fep-network
-    image: arr551/anvil-fep-contracts:v12.2.0
+    image: arr551/anvil-fep-contracts:v12.2.1
     ports:
       - 8545:8545
   
@@ -28,6 +28,7 @@ services:
       - 9092:9092
     volumes:
       - ./config/agglayer-config.toml:/etc/agglayer/agglayer-config.toml
+      - ./config/aggregator.keystore:/etc/agglayer/aggregator.keystore
     command: 
       - "/bin/sh"
       - "-c"
@@ -38,7 +39,7 @@ services:
 
   op-geth-init:
     container_name: op-geth-init
-    image: us-docker.pkg.dev/oplabs-tools-artifacts/images/op-geth:v1.101603.5
+    image: us-docker.pkg.dev/oplabs-tools-artifacts/images/op-geth:v1.101604.0
     working_dir: /workspace
     volumes:
       - /tmp/op-data:/workspace
@@ -47,7 +48,7 @@ services:
 
   op-geth:
     container_name: op-geth
-    image: us-docker.pkg.dev/oplabs-tools-artifacts/images/op-geth:v1.101603.5
+    image: us-docker.pkg.dev/oplabs-tools-artifacts/images/op-geth:v1.101604.0
     working_dir: /workspace
     volumes:
       - /tmp/op-data:/workspace
@@ -78,7 +79,7 @@ services:
 
   op-node:
     container_name: op-node
-    image: us-docker.pkg.dev/oplabs-tools-artifacts/images/op-node:v1.16.3
+    image: us-docker.pkg.dev/oplabs-tools-artifacts/images/op-node:v1.16.4
     depends_on:
       - op-geth
     working_dir: /workspace
@@ -161,7 +162,7 @@ services:
 
   aggkit-prover:
     container_name: aggkit-prover
-    image: ghcr.io/agglayer/aggkit-prover:1.9.0
+    image: ghcr.io/agglayer/aggkit-prover:1.9.1
     depends_on:
       - op-succinct-proposer
       - op-node
@@ -173,7 +174,7 @@ services:
       - ./config/aggkit-evm-sketch-genesis.json:/etc/aggkit/evm-sketch-genesis.json
     ports:
       - "9094:9094"
-      - "4446:4446"
+      - "4447:4447"
     command:
       - "aggkit-prover"
       - "run"
@@ -182,13 +183,13 @@ services:
 
   aggkit-prover-vkey-selector:
     container_name: aggkit-prover-vkey-selector
-    image: ghcr.io/agglayer/aggkit-prover:1.9.0
+    image: ghcr.io/agglayer/aggkit-prover:1.9.1
     command: ["aggkit-prover", "vkey-selector"]
 
 
   aggkit-prover-vkey:
     container_name: aggkit-prover-vkey
-    image: ghcr.io/agglayer/aggkit-prover:1.9.0
+    image: ghcr.io/agglayer/aggkit-prover:1.9.1
     command: ["aggkit-prover", "vkey"]
 
   agglayer-vkey:
@@ -207,3 +208,25 @@ services:
       - "-c"
       - "agglayer vkey-selector"
   
+  aggkit:
+    container_name: aggkit
+    image: ghcr.io/agglayer/aggkit:0.8.0-beta5
+    depends_on:
+      - agglayer
+      - op-node
+      - op-geth
+      - l1-fep-network
+    volumes:
+      - ./config/aggkit-config.toml:/etc/aggkit/config.toml
+      - ./config/aggoracle.keystore:/etc/aggkit/aggoracle.keystore
+      - ./config/sequencer.keystore:/etc/aggkit/sequencer.keystore
+      - ./config/sovereignadmin.keystore:/etc/aggkit/sovereignadmin.keystore
+      - ./config/claimsponsor.keystore:/etc/aggkit/claimsponsor.keystore
+    ports:
+      - "5576:5576"
+      - "5577:5577"
+      - "5578:5578"
+      - "6060:6060"
+    entrypoint: ["/bin/sh", "-c"]
+    command: 
+      - "aggkit run --cfg=/etc/aggkit/config.toml --components=aggsender,aggoracle"

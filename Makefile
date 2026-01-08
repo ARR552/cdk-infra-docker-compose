@@ -2,6 +2,7 @@ DOCKER_COMPOSE := docker compose -f docker-compose.yml
 
 DOCKER_COMPOSE_L1_FEP_NETWORK := l1-fep-network
 DOCKER_COMPOSE_AGGLAYER_PROVER := agglayer-prover
+DOCKER_COMPOSE_AGGLAYER := agglayer
 DOCKER_COMPOSE_OP_GETH_INIT := op-geth-init
 DOCKER_COMPOSE_OP_GETH := op-geth
 DOCKER_COMPOSE_OP_NODE := op-node
@@ -10,9 +11,11 @@ DOCKER_COMPOSE_POSTGRESQL := postgresql
 DOCKER_COMPOSE_AGGKIT_PROVER_VKEY_SELECTOR := aggkit-prover-vkey-selector
 DOCKER_COMPOSE_AGGKIT_PROVER_VKEY := aggkit-prover-vkey
 DOCKER_COMPOSE_AGGKIT_PROVER := aggkit-prover
+DOCKER_COMPOSE_AGGKIT := aggkit
 
 RUN_L1_FEP_NETWORK := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_L1_FEP_NETWORK)
 RUN_AGGLAYER_PROVER := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_AGGLAYER_PROVER)
+RUN_AGGLAYER := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_AGGLAYER)
 RUN_OP_GETH_INIT := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_OP_GETH_INIT)
 RUN_OP_GETH := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_OP_GETH)
 RUN_OP_NODE := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_OP_NODE)
@@ -21,6 +24,7 @@ RUN_POSTGRESQL := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_POSTGRESQL)
 RUN_AGGKIT_PROVER_VKEY_SELECTOR := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_AGGKIT_PROVER_VKEY_SELECTOR)
 RUN_AGGKIT_PROVER_VKEY := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_AGGKIT_PROVER_VKEY)
 RUN_AGGKIT_PROVER := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_AGGKIT_PROVER)
+RUN_AGGKIT := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_AGGKIT)
 
 STOP := $(DOCKER_COMPOSE) down --remove-orphans
 STOP_OP_SUCCINCT_PROPOSER := $(DOCKER_COMPOSE) down $(DOCKER_COMPOSE_OP_SUCCINCT_PROPOSER) && $(DOCKER_COMPOSE) rm -f $(DOCKER_COMPOSE_OP_SUCCINCT_PROPOSER)
@@ -35,6 +39,10 @@ run-fep: ## runs all services
 	$(RUN_L1_FEP_NETWORK)
 	$(RUN_AGGLAYER_PROVER)
 	$(MAKE) op-deployer
+# 	sed -i -e 's|^genesis-block = "0x[0-9a-fA-F]\{40\}"|genesis-block = "'"$$(docker exec -ti l1-fep-network cat /config/deploy_output.json | jq -r .deploymentRollupManagerBlockNumber)"'"|' ./config/agglayer-config.toml
+	sed -i -e 's|^rollup-manager-contract = "0x[0-9a-fA-F]\{40\}"|rollup-manager-contract = "'"$$(docker exec -ti l1-fep-network cat /config/deploy_output.json | jq -r .polygonRollupManagerAddress)"'"|' ./config/agglayer-config.toml
+	sed -i -e 's|^polygon-zkevm-global-exit-root-v2-contract = "0x[0-9a-fA-F]\{40\}"|polygon-zkevm-global-exit-root-v2-contract = "'"$$(docker exec -ti l1-fep-network cat /config/deploy_output.json | jq -r .polygonZkEVMGlobalExitRootAddress)"'"|' ./config/agglayer-config.toml
+	$(RUN_AGGLAYER)
 	$(RUN_OP_GETH_INIT)
 	sleep 2
 	$(RUN_OP_GETH)
@@ -69,10 +77,36 @@ run-fep: ## runs all services
 #	Rerun the proposer with the correct rollup config hash
 	VERIFIER_ADDRESS=$$VERIFIER_ADDRESS L2OO_ADDRESS=$$L2OO_ADDRESS $(RUN_OP_SUCCINCT_PROPOSER)
 	$(MAKE) deploy-l2-sovereign-smc
-	L2_GER_PROXY_ADDR=$$(cat /tmp/op-data/l2_deploy_output.json | jq -r .ger_proxy_addr)
+	export L2_GER_PROXY_ADDR=$$(cat /tmp/op-data/l2_deploy_output.json | jq -r .ger_proxy_addr)
 	sed -i -e 's|^polygon-rollup-manager = "0x[0-9a-fA-F]\{40\}"|polygon-rollup-manager = "'"$$(docker exec -ti l1-fep-network cat /config/deploy_output.json | jq -r .polygonRollupManagerAddress)"'"|' -e 's|^global-exit-root-manager-v2-sovereign-chain = "0x[0-9a-fA-F]\{40\}"|global-exit-root-manager-v2-sovereign-chain = "'"$$L2_GER_PROXY_ADDR"'"|' ./config/aggkit-prover.toml
 	$(RUN_AGGKIT_PROVER)
+	sed -i -e 's|^GlobalExitRootAddr = "0x[0-9a-fA-F]\{40\}"|GlobalExitRootAddr = "'"$$L2_GER_PROXY_ADDR"'"|' -e 's|^GlobalExitRootL2 = "0x[0-9a-fA-F]\{40\}"|GlobalExitRootL2 = "'"$$L2_GER_PROXY_ADDR"'"|' ./config/aggkit-config.toml
+	sed -i -e 's|^SovereignRollupAddr = "0x[0-9a-fA-F]\{40\}"|SovereignRollupAddr = "'"$$(docker exec -ti l1-fep-network cat /config/create_rollup_output.json | jq -r .rollupAddress)"'"|' -e 's|^polygonZkEVMAddress = "0x[0-9a-fA-F]\{40\}"|polygonZkEVMAddress = "'"$$(docker exec -ti l1-fep-network cat /config/create_rollup_output.json | jq -r .rollupAddress)"'"|' ./config/aggkit-config.toml
+	sed -i -e 's|^L1ChainID = "[0-9]"|L1ChainID = "'"2151908"'"|' ./config/aggkit-config.toml
+	sed -i -e 's|^polygonZkEVMGlobalExitRootAddress = "0x[0-9a-fA-F]\{40\}"|polygonZkEVMGlobalExitRootAddress = "'"$$(docker exec -ti l1-fep-network cat /config/deploy_output.json | jq -r .polygonZkEVMGlobalExitRootAddress)"'"|' ./config/aggkit-config.toml
+	sed -i -e 's|^polygonRollupManagerAddress = "0x[0-9a-fA-F]\{40\}"|polygonRollupManagerAddress = "'"$$(docker exec -ti l1-fep-network cat /config/deploy_output.json | jq -r .polygonRollupManagerAddress)"'"|' -e 's|^RollupManagerAddr = "0x[0-9a-fA-F]\{40\}"|RollupManagerAddr = "'"$$(docker exec -ti l1-fep-network cat /config/deploy_output.json | jq -r .polygonRollupManagerAddress)"'"|' ./config/aggkit-config.toml
+	sed -i -e 's|^polTokenAddress = "0x[0-9a-fA-F]\{40\}"|polTokenAddress = "'"$$(docker exec -ti l1-fep-network cat /config/deploy_output.json | jq -r .polTokenAddress)"'"|' ./config/aggkit-config.toml
+	export NEW_BRIDGE_ADDR_L2=$$(cat /tmp/op-data/l2_deploy_output.json | jq -r .bridge_proxy_addr)
+	perl -0777 -i -pe '
+	my $$new_bridge_l2 = $$ENV{NEW_BRIDGE_ADDR_L2};
 
+	# [L2Config] -> BridgeAddr
+	s/(\[L2Config\][^\[]*?\bBridgeAddr\s*=\s*")[^"]*(")/$$1$$new_bridge_l2$$2/sg;
+
+	# [BridgeL2Sync] -> BridgeAddr
+	s/(\[BridgeL2Sync\][^\[]*?\bBridgeAddr\s*=\s*")[^"]*(")/$$1$$new_bridge_l2$$2/sg;
+
+	# [ClaimSponsor] -> BridgeAddrL2
+	s/(\[ClaimSponsor\][^\[]*?\bBridgeAddrL2\s*=\s*")[^"]*(")/$$1$$new_bridge_l2$$2/sg;
+	' ./config/aggkit-config.toml
+
+	export NEW_L1_BRIDGE_ADDR=$$(docker exec -ti l1-fep-network cat /config/deploy_output.json | jq -r .polygonZkEVMBridgeAddress)
+	perl -0777 -i -pe '
+	my $$new = $$ENV{NEW_L1_BRIDGE_ADDR};
+
+	s/(\[L1Config\][^\[]*?\bBridgeAddr\s*=\s*")[^"]*(")/$$1$$new$$2/sg;
+	' ./config/aggkit-config.toml
+	$(RUN_AGGKIT)
 
 .PHONY: run-fep-network
 run-fep-network: ## Runs the l1 fep network
