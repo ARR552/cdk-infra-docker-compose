@@ -1,6 +1,4 @@
-prover-entrypoint = "http://agglayer-prover:4445"
 debug-mode = true
-
 
 # Only supported by fork 12+
 mock-verifier = true
@@ -13,6 +11,14 @@ mock-verifier = true
 [proof-signers]
 1 = "0x5b06837A43bdC3dD9F114558DAf4B26ed49842Ed"
 
+# [prover.network-prover]
+# proving-timeout = "5m"
+# sp1-cluster-endpoint = "https://rpc.production.succinct.xyz"
+
+[prover.mock-prover]
+proving-timeout = "5m"
+proving_request_timeout = "300s"
+
 [rpc]
 grpc-port = 4443
 readrpc-port = 4444
@@ -24,7 +30,7 @@ request-timeout = 180
 # default value is equal to 10MB
 max-request-body-size = 104857600
 
-[prover.grpc]
+[grpc]
 # size is define in bytes e.g. 100 * 1024 * 1024
 # same for `max-encoding-message-size`
 # default value is equal to 4MB

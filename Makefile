@@ -1,7 +1,6 @@
 DOCKER_COMPOSE := docker compose -f docker-compose.yml
 
 DOCKER_COMPOSE_L1_FEP_NETWORK := l1-fep-network
-DOCKER_COMPOSE_AGGLAYER_PROVER := agglayer-prover
 DOCKER_COMPOSE_AGGLAYER := agglayer
 DOCKER_COMPOSE_OP_GETH_INIT := op-geth-init
 DOCKER_COMPOSE_OP_GETH := op-geth
@@ -14,7 +13,6 @@ DOCKER_COMPOSE_AGGKIT_PROVER := aggkit-prover
 DOCKER_COMPOSE_AGGKIT := aggkit
 
 RUN_L1_FEP_NETWORK := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_L1_FEP_NETWORK)
-RUN_AGGLAYER_PROVER := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_AGGLAYER_PROVER)
 RUN_AGGLAYER := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_AGGLAYER)
 RUN_OP_GETH_INIT := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_OP_GETH_INIT)
 RUN_OP_GETH := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_OP_GETH)
@@ -37,7 +35,6 @@ SHELL := /bin/bash
 .PHONY: run-fep
 run-fep: ## runs all services
 	$(RUN_L1_FEP_NETWORK)
-	$(RUN_AGGLAYER_PROVER)
 	$(MAKE) op-deployer
 # 	sed -i -e 's|^genesis-block = "0x[0-9a-fA-F]\{40\}"|genesis-block = "'"$$(docker exec -ti l1-fep-network cat /config/deploy_output.json | jq -r .deploymentRollupManagerBlockNumber)"'"|' ./config/agglayer-config.toml
 	sed -i -e 's|^rollup-manager-contract = "0x[0-9a-fA-F]\{40\}"|rollup-manager-contract = "'"$$(docker exec -ti l1-fep-network cat /config/deploy_output.json | jq -r .polygonRollupManagerAddress)"'"|' ./config/agglayer-config.toml
