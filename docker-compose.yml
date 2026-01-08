@@ -59,9 +59,9 @@ services:
       - "--rollup.disabletxpoolgossip=true"
       - "--http.vhosts=*"
       - "--http.corsdomain=*"
-      - "--http.api=eth,net,web3,debug,txpool,admin"
+      - "--http.api=eth,net,web3,debug,txpool,admin,miner"
       - "--ws.origins=*"
-      - "--ws.api=eth,net,web3,debug,txpool,admin"
+      - "--ws.api=eth,net,web3,debug,txpool,admin,miner"
 
   op-node:
     container_name: op-node
@@ -216,3 +216,12 @@ services:
     entrypoint: ["/bin/sh", "-c"]
     command: 
       - "aggkit run --cfg=/etc/aggkit/config.toml --components=aggsender,aggoracle"
+
+  op-batcher:
+    container_name: op-batcher
+    image: us-docker.pkg.dev/oplabs-tools-artifacts/images/op-batcher:v1.16.3
+    depends_on:
+      - op-geth
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - "op-batcher --l2-eth-rpc=http://op-geth:9545 --rollup-rpc=http://op-node:8547 --poll-interval=1s --sub-safety-margin=6 --num-confirmations=1 --safe-abort-nonce-too-low-count=3 --resubmission-timeout=30s --rpc.addr=0.0.0.0 --rpc.port=8548 --rpc.enable-admin --max-channel-duration=1 --l1-eth-rpc=http://l1-fep-network:8545 --private-key=0xb3d2d558e3491a3709b7c451100a0366b5872520c7aa020c17a0e7fa35b6a8df --data-availability-type=blobs --altda.enabled=false --altda.da-server= --altda.da-service"

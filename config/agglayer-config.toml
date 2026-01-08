@@ -6,7 +6,7 @@ mock-verifier = true
 
 [full-node-rpcs]
 # OP Stack RPC
-1 = "http://op-el-1-op-geth-op-node-001:8545"
+1 = "http://op-geth:9545"
 
 [proof-signers]
 1 = "0x5b06837A43bdC3dD9F114558DAf4B26ed49842Ed"
