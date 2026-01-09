@@ -225,3 +225,18 @@ services:
     entrypoint: ["/bin/sh", "-c"]
     command:
       - "op-batcher --l2-eth-rpc=http://op-geth:9545 --rollup-rpc=http://op-node:8547 --poll-interval=1s --sub-safety-margin=6 --num-confirmations=1 --safe-abort-nonce-too-low-count=3 --resubmission-timeout=30s --rpc.addr=0.0.0.0 --rpc.port=8548 --rpc.enable-admin --max-channel-duration=1 --l1-eth-rpc=http://l1-fep-network:8545 --private-key=0xb3d2d558e3491a3709b7c451100a0366b5872520c7aa020c17a0e7fa35b6a8df --data-availability-type=blobs --altda.enabled=false --altda.da-server= --altda.da-service"
+
+  bridge-service:
+    container_name: bridge-service
+    image: ghcr.io/0xpolygon/zkevm-bridge-service:v0.6.4-RC1
+    ports:
+      - 8080:8080
+      - 9090:9090
+      - 8090:8090
+    volumes:
+      - ./config/claimsponsor.keystore:/etc/zkevm/claimsponsor.keystore
+      - ./config/bridge-service-config.toml:/app/config.toml
+    command:
+      - "/bin/sh"
+      - "-c"
+      - "/app/zkevm-bridge run --cfg /app/config.toml"

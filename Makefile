@@ -12,6 +12,7 @@ DOCKER_COMPOSE_AGGKIT_PROVER_VKEY_SELECTOR := aggkit-prover-vkey-selector
 DOCKER_COMPOSE_AGGKIT_PROVER_VKEY := aggkit-prover-vkey
 DOCKER_COMPOSE_AGGKIT_PROVER := aggkit-prover
 DOCKER_COMPOSE_AGGKIT := aggkit
+DOCKER_COMPOSE_BRIDGE_SERVICE := bridge-service
 
 RUN_L1_FEP_NETWORK := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_L1_FEP_NETWORK)
 RUN_AGGLAYER := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_AGGLAYER)
@@ -25,6 +26,7 @@ RUN_AGGKIT_PROVER_VKEY_SELECTOR := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_AGGK
 RUN_AGGKIT_PROVER_VKEY := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_AGGKIT_PROVER_VKEY)
 RUN_AGGKIT_PROVER := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_AGGKIT_PROVER)
 RUN_AGGKIT := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_AGGKIT)
+RUN_BRIDGE_SERVICE := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_BRIDGE_SERVICE)
 
 STOP := $(DOCKER_COMPOSE) down --remove-orphans
 STOP_OP_SUCCINCT_PROPOSER := $(DOCKER_COMPOSE) down $(DOCKER_COMPOSE_OP_SUCCINCT_PROPOSER) && $(DOCKER_COMPOSE) rm -f $(DOCKER_COMPOSE_OP_SUCCINCT_PROPOSER)
@@ -85,9 +87,9 @@ run-fep: ## runs all services
 	sed -i -e 's|^polygonZkEVMGlobalExitRootAddress = "0x[0-9a-fA-F]\{40\}"|polygonZkEVMGlobalExitRootAddress = "'"$$(docker exec -ti l1-fep-network cat /config/deploy_output.json | jq -r .polygonZkEVMGlobalExitRootAddress)"'"|' ./config/aggkit-config.toml
 	sed -i -e 's|^polygonRollupManagerAddress = "0x[0-9a-fA-F]\{40\}"|polygonRollupManagerAddress = "'"$$(docker exec -ti l1-fep-network cat /config/deploy_output.json | jq -r .polygonRollupManagerAddress)"'"|' -e 's|^RollupManagerAddr = "0x[0-9a-fA-F]\{40\}"|RollupManagerAddr = "'"$$(docker exec -ti l1-fep-network cat /config/deploy_output.json | jq -r .polygonRollupManagerAddress)"'"|' ./config/aggkit-config.toml
 	sed -i -e 's|^polTokenAddress = "0x[0-9a-fA-F]\{40\}"|polTokenAddress = "'"$$(docker exec -ti l1-fep-network cat /config/deploy_output.json | jq -r .polTokenAddress)"'"|' ./config/aggkit-config.toml
-	export NEW_BRIDGE_ADDR_L2=$$(cat /tmp/op-data/l2_deploy_output.json | jq -r .bridge_proxy_addr)
+	export L2_BRIDGE_PROXY_ADDR=$$(cat /tmp/op-data/l2_deploy_output.json | jq -r .bridge_proxy_addr)
 	perl -0777 -i -pe '
-	my $$new_bridge_l2 = $$ENV{NEW_BRIDGE_ADDR_L2};
+	my $$new_bridge_l2 = $$ENV{L2_BRIDGE_PROXY_ADDR};
 
 	# [L2Config] -> BridgeAddr
 	s/(\[L2Config\][^\[]*?\bBridgeAddr\s*=\s*")[^"]*(")/$$1$$new_bridge_l2$$2/sg;
@@ -107,6 +109,12 @@ run-fep: ## runs all services
 	' ./config/aggkit-config.toml
 	$(RUN_AGGKIT)
 	$(RUN_OP_BATCHER)
+	sed -i -e 's|^PolygonBridgeAddress = "0x[0-9a-fA-F]\{40\}"|PolygonBridgeAddress = "'"$$(docker exec -ti l1-fep-network cat /config/deploy_output.json | jq -r .polygonZkEVMBridgeAddress)"'"|' ./config/bridge-service-config.toml
+	sed -i -e 's|^PolygonZkEVMGlobalExitRootAddress = "0x[0-9a-fA-F]\{40\}"|PolygonZkEVMGlobalExitRootAddress = "'"$$(docker exec -ti l1-fep-network cat /config/deploy_output.json | jq -r .polygonZkEVMGlobalExitRootAddress)"'"|' ./config/bridge-service-config.toml
+	sed -i -e 's|^PolygonRollupManagerAddress = "0x[0-9a-fA-F]\{40\}"|PolygonRollupManagerAddress = "'"$$(docker exec -ti l1-fep-network cat /config/deploy_output.json | jq -r .polygonRollupManagerAddress)"'"|' ./config/bridge-service-config.toml
+	sed -i -E 's|^(L2PolygonBridgeAddresses[[:space:]]*=[[:space:]]*)\[[^]]*\]|\1["'"$$L2_BRIDGE_PROXY_ADDR"'"]|' ./config/bridge-service-config.toml
+	sed -i -E 's|^(L2PolygonZkEVMGlobalExitRootAddresses[[:space:]]*=[[:space:]]*)\[[^]]*\]|\1["'"$$L2_GER_PROXY_ADDR"'"]|' ./config/bridge-service-config.toml
+	$(RUN_BRIDGE_SERVICE)
 
 .PHONY: run-fep-network
 run-fep-network: ## Runs the l1 fep network
@@ -137,6 +145,8 @@ fund-accounts:
 	sed -i 's|--priority-gas-price 1gwei|--gas-price 1gwei|g' fund.sh
 	./fund.sh 2151908
 	jq . ./wallets.json
+# 	Fund aggkit account
+	cast send --rpc-url "http://localhost:8545" --private-key $$FUND_PRIVATE_KEY --value $$FUND_VALUE 0x0b68058E5b2592b1f472AdFe106305295A332A7C
 
 .PHONY: op-deployer
 op-deployer:
