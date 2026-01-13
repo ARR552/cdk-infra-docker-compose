@@ -18,7 +18,7 @@ OpNodeURL = "http://op-node:8547"
 # Check if agglayer grpc or readrpc should be used for AggLayerURL
 AggLayerURL = "http://agglayer:4443"
 
-AggchainProofURL= "aggkit-prover:4446"
+AggchainProofURL= "aggkit-prover:4447"
 SequencerPrivateKeyPath = "/etc/aggkit/sequencer.keystore"
 SequencerPrivateKeyPassword  = "pSnv6Dh5s9ahuzGzH9RoCDrKAMddaX3m"
 RPCURL = "http://op-geth:9545"

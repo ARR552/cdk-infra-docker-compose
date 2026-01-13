@@ -7,6 +7,7 @@ DOCKER_COMPOSE_OP_GETH := op-geth
 DOCKER_COMPOSE_OP_NODE := op-node
 DOCKER_COMPOSE_OP_BATCHER := op-batcher
 DOCKER_COMPOSE_OP_SUCCINCT_PROPOSER := op-succinct-proposer
+DOCKER_COMPOSE_OP_SUCCINCT_PROPOSER_FETCH_L2OO_CONFIG := op-succinct-proposer-fetch-l2oo-config
 DOCKER_COMPOSE_POSTGRESQL := postgresql
 DOCKER_COMPOSE_AGGKIT_PROVER_VKEY_SELECTOR := aggkit-prover-vkey-selector
 DOCKER_COMPOSE_AGGKIT_PROVER_VKEY := aggkit-prover-vkey
@@ -16,11 +17,12 @@ DOCKER_COMPOSE_BRIDGE_SERVICE := bridge-service
 
 RUN_L1_FEP_NETWORK := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_L1_FEP_NETWORK)
 RUN_AGGLAYER := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_AGGLAYER)
-RUN_OP_GETH_INIT := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_OP_GETH_INIT)
+RUN_OP_GETH_INIT := $(DOCKER_COMPOSE) up $(DOCKER_COMPOSE_OP_GETH_INIT)
 RUN_OP_GETH := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_OP_GETH)
 RUN_OP_NODE := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_OP_NODE)
 RUN_OP_BATCHER := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_OP_BATCHER)
 RUN_OP_SUCCINCT_PROPOSER := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_OP_SUCCINCT_PROPOSER)
+RUN_OP_SUCCINCT_PROPOSER_FETCH_L2OO_CONFIG := $(DOCKER_COMPOSE) up $(DOCKER_COMPOSE_OP_SUCCINCT_PROPOSER_FETCH_L2OO_CONFIG)
 RUN_POSTGRESQL := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_POSTGRESQL)
 RUN_AGGKIT_PROVER_VKEY_SELECTOR := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_AGGKIT_PROVER_VKEY_SELECTOR)
 RUN_AGGKIT_PROVER_VKEY := $(DOCKER_COMPOSE) up -d $(DOCKER_COMPOSE_AGGKIT_PROVER_VKEY)
@@ -45,7 +47,6 @@ run-fep: ## runs all services
 	sed -i -e 's|^polygon-zkevm-global-exit-root-v2-contract = "0x[0-9a-fA-F]\{40\}"|polygon-zkevm-global-exit-root-v2-contract = "'"$$(docker exec -ti l1-fep-network cat /config/deploy_output.json | jq -r .polygonZkEVMGlobalExitRootAddress)"'"|' ./config/agglayer-config.toml
 	$(RUN_AGGLAYER)
 	$(RUN_OP_GETH_INIT)
-	sleep 2
 	$(RUN_OP_GETH)
 	$(RUN_OP_NODE)
 	sleep 25
@@ -55,16 +56,10 @@ run-fep: ## runs all services
 	export L2OO_ADDRESS=$$(docker exec -ti l1-fep-network cat /config/create_rollup_output.json | jq -r .rollupAddress)
 	echo "VERIFIER_ADDRESS: $$VERIFIER_ADDRESS"
 	echo "L2OO_ADDRESS: $$L2OO_ADDRESS"
-# 	(RUN_AGGKIT_PROVER_VKEY_SELECTOR)
-# 	(RUN_AGGKIT_PROVER_VKEY)
 	curl -s -X POST -H "Content-Type: application/json" -d '{"jsonrpc":"2.0","method":"optimism_rollupConfig","params":[],"id":1}' http://localhost:8547 | jq '.result' > /tmp/op-data/op-succinct-proposer/configs/L2/2151908.json
-	VERIFIER_ADDRESS=$$VERIFIER_ADDRESS L2OO_ADDRESS=$$L2OO_ADDRESS $(RUN_OP_SUCCINCT_PROPOSER) #This time it fails because of the Rollup Config Hash but it normalize the file /tmp/op-data/op-succinct-proposer/configs/L2/2151908.json
-	sleep 10
-	ROLLUP_CONFIG_HASH=0x$$(sha256sum /tmp/op-data/op-succinct-proposer/configs/L2/2151908.json | awk '{print $$1}')
+	$(RUN_OP_SUCCINCT_PROPOSER_FETCH_L2OO_CONFIG)
+	export ROLLUP_CONFIG_HASH=$$(cat /tmp/op-data/op-succinct-proposer/opsuccinctl2ooconfig.json | jq -r .rollupConfigHash)
 	echo "ROLLUP_CONFIG_HASH: $$ROLLUP_CONFIG_HASH"
-	$(STOP_OP_SUCCINCT_PROPOSER)
-	$(STOP_POSTGRESQL)
-	$(RUN_POSTGRESQL)
 #	Fix the rollup config hash in the l1-fep-network
 	init_rollup_config_hash=$$(cast rpc --rpc-url http://localhost:8545 eth_getStorageAt $$(docker exec -ti l1-fep-network cat /config/create_rollup_output.json | jq -r .rollupAddress) "0xc6915fec25626e33a89ab02e326f2680fcbfd756b7692722484cab2a30840baf" latest)
 	cast rpc --rpc-url http://localhost:8545 anvil_setStorageAt $$(docker exec -ti l1-fep-network cat /config/create_rollup_output.json | jq -r .rollupAddress)  "0xc6915fec25626e33a89ab02e326f2680fcbfd756b7692722484cab2a30840baf" $$ROLLUP_CONFIG_HASH
@@ -75,7 +70,27 @@ run-fep: ## runs all services
 		exit 1; \
 	fi
 	echo "Rollup config hash successfully updated"
-#	Rerun the proposer with the correct rollup config hash
+	STARTING_TIMESTAMP_SLOT=$$(printf "0x%064x" 118)
+	NEW_STARTING_TIMESTAMP=$$(printf "0x%064x" $$(cat /tmp/op-data/op-succinct-proposer/opsuccinctl2ooconfig.json | jq -r .startingTimestamp))
+	init_starting_timestamp=$$(cast rpc --rpc-url http://localhost:8545 eth_getStorageAt $$(docker exec -ti l1-fep-network cat /config/create_rollup_output.json | jq -r .rollupAddress) $$STARTING_TIMESTAMP_SLOT latest)
+	cast rpc --rpc-url http://localhost:8545 anvil_setStorageAt $$(docker exec -ti l1-fep-network cat /config/create_rollup_output.json | jq -r .rollupAddress) $$STARTING_TIMESTAMP_SLOT $$NEW_STARTING_TIMESTAMP
+	final_starting_timestamp=$$(cast rpc --rpc-url http://localhost:8545 eth_getStorageAt $$(docker exec -ti l1-fep-network cat /config/create_rollup_output.json | jq -r .rollupAddress) $$STARTING_TIMESTAMP_SLOT latest)
+	echo "Final starting timestamp: $$final_starting_timestamp"
+	if [ "$$init_starting_timestamp" == "$$final_starting_timestamp" ]; then
+		echo "ERROR: Starting timestamp was not updated"; \
+		exit 1; \
+	fi
+	STARTING_OUTPUTROOT_SLOT=$$(cast keccak $$(cast abi-encode "f(uint256)" 116))
+	NEW_STARTING_OUTPUTROOT=$$(cat /tmp/op-data/op-succinct-proposer/opsuccinctl2ooconfig.json | jq -r .startingOutputRoot)
+	init_starting_outputroot=$$(cast rpc --rpc-url http://localhost:8545 eth_getStorageAt $$(docker exec -ti l1-fep-network cat /config/create_rollup_output.json | jq -r .rollupAddress) $$STARTING_OUTPUTROOT_SLOT latest)
+	cast rpc --rpc-url http://localhost:8545 anvil_setStorageAt $$(docker exec -ti l1-fep-network cat /config/create_rollup_output.json | jq -r .rollupAddress) $$STARTING_OUTPUTROOT_SLOT $$NEW_STARTING_OUTPUTROOT
+	final_starting_outputroot=$$(cast rpc --rpc-url http://localhost:8545 eth_getStorageAt $$(docker exec -ti l1-fep-network cat /config/create_rollup_output.json | jq -r .rollupAddress) $$STARTING_OUTPUTROOT_SLOT latest)
+	echo "Final starting output root: $$final_starting_outputroot"
+	if [ "$$init_starting_outputroot" == "$$final_starting_outputroot" ]; then
+		echo "ERROR: Starting output root was not updated"; \
+		exit 1; \
+	fi
+#	Run the proposer with the correct rollup config hash
 	VERIFIER_ADDRESS=$$VERIFIER_ADDRESS L2OO_ADDRESS=$$L2OO_ADDRESS $(RUN_OP_SUCCINCT_PROPOSER)
 	$(MAKE) deploy-l2-sovereign-smc
 	export L2_GER_PROXY_ADDR=$$(cat /tmp/op-data/l2_deploy_output.json | jq -r .ger_proxy_addr)
@@ -194,7 +209,7 @@ op-deployer:
 	minBaseFee = 0
 	daFootprintGasScalar = 0
 	[chains.roles]
-		batcher = "0x6bd90c2a1AE00384AD9F4BcD76310F54A9CcdA11"
+		batcher = "0xD3F2c5AFb2D76f5579F326b0cD7DA5F5a4126c35"
 		challenger = "0xAF4186A3A3cE26558CbD335AD0c616D6F997072d"
 		l1ProxyAdminOwner = "0x8943545177806ED17B9F23F0a21ee5948eCaa776"
 		l2ProxyAdminOwner = "0x8943545177806ED17B9F23F0a21ee5948eCaa776"
@@ -215,6 +230,9 @@ op-deployer:
 			"balance": "0x3635C9ADC5DEA00000"
 		},
 		"0xc653eCD4AC5153a3700Fb13442Bcf00A691cca16": {
+			"balance": "0x3635C9ADC5DEA00000"
+		},
+		"0x0b68058E5b2592b1f472AdFe106305295A332A7C": {
 			"balance": "0x3635C9ADC5DEA00000"
 		}
 	}

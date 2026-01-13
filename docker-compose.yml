@@ -78,6 +78,7 @@ services:
       - "--l1=http://l1-fep-network:8545"
       - "--l1.beacon=http://l1-fep-network:8545"
       - "--l1.beacon.ignore=true"
+      - "--l1.trustrpc"
       - "--l2=http://op-geth:9551"
       - "--l2.jwt-secret=./jwt.txt"
       - "--rollup.config=./rollup.json"
@@ -90,6 +91,7 @@ services:
       - "--rpc.addr=0.0.0.0"
       - "--rpc.port=8547"
       - "--rpc.enable-admin"
+      - "--safedb.path=/safedb"
 
   op-succinct-proposer:
     container_name: op-succinct-proposer
@@ -126,6 +128,22 @@ services:
       - "50051:50051"
     command:
       - "validity-proposer"
+
+  op-succinct-proposer-fetch-l2oo-config:
+    container_name: op-succinct-proposer-fetch-l2oo-config
+    image: ghcr.io/agglayer/op-succinct/op-succinct-agglayer:v3.4.0-rc.1-agglayer
+    working_dir: /workspace
+    environment:
+      - L1_RPC=http://l1-fep-network:8545
+      - L2_NODE_RPC=http://op-node:8547
+      - L2_RPC=http://op-geth:9545
+      - L1_BEACON_RPC=http://l1-fep-network:8545
+      - STARTING_BLOCK_NUMBER=1
+      - OP_SUCCINCT_L2_OUTPUT_ORACLE_CONFIG_PATH=/workspace/opsuccinctl2ooconfig.json
+    volumes:
+      - /tmp/op-data/op-succinct-proposer:/workspace
+    command:
+      - "fetch-l2oo-config"
 
   postgresql:
     container_name: postgresql
